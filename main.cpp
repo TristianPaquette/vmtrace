@@ -6,7 +6,42 @@
 #include <linux/ptrace.h>
 #include <sys/user.h>
 #include <cstdio>
+#include <string>
+#include <queue>
+#include <unordered_set>
 
+// base class for page replacement policies
+class Policy {
+    public:
+        Policy(int n) : maxFrames(n) {}
+        virtual ~Policy() {}
+        // reference one page, returns true if it caused a page fault
+        virtual bool access(unsigned long long page) = 0;
+    protected:
+        int maxFrames;  // number of frames allocated to the process
+};
+
+// FIFO page replacement policy
+class FIFOPolicy : public Policy {
+    public:
+        FIFOPolicy(int n) : Policy(n) {}
+
+        bool access(unsigned long long page) override {
+            if (resident.count(page))   // hit
+                return false;
+            if ((int)resident.size() == maxFrames) {    // memory full
+                unsigned long long victim = order.front();
+                order.pop();
+                resident.erase(victim);
+            }
+            order.push(page);   // load the new page
+            resident.insert(page);
+            return true;    // page fault
+        }
+    private:
+        std::queue<unsigned long long> order; 
+        std::unordered_set<unsigned long long> resident; 
+};
 int main(int argc, char* argv[]) {
     pid_t ch_pid = fork();
     if (ch_pid == 0) {
@@ -32,6 +67,8 @@ int main(int argc, char* argv[]) {
         unsigned long long pgfault = 0;      // page faults so far
         unsigned long long prevPage = ~0ull; // page of the previous reference
 
+        int frames = 10;
+        Policy *policy = new FIFOPolicy(frames);
         while(true) {
             pid_t who = wait(nullptr);
             if (errno)
@@ -43,7 +80,9 @@ int main(int argc, char* argv[]) {
             unsigned long long addr = regs.rip;
             unsigned long long page = addr / pageSize;
             mref++;
-            
+            if (policy->access(page)) {
+                pgfault++;
+            }
             // show references that move to a different page
             if (page != prevPage) {
                 printf("[%llu/%llu] at %llx Page %llx\n", mref, pgfault, addr, page);
@@ -53,7 +92,8 @@ int main(int argc, char* argv[]) {
             // resumes the child for exacgtly one more instruction
             ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
         }
-        printf("RefCount: %llu, Page Faults: %llu\n", mref, pgfault);
+        printf("Page Allocation: %d, RefCount: %llu, Page Faults: %llu (%.4f%%)\n", frames, mref, pgfault, 100.0 * pgfault / mref);
+        delete policy;
     }
     return 0;
 }
