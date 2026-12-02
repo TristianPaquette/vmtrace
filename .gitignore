@@ -3,3 +3,6 @@ CMakeFiles/
 cmake_install.cmake
 vmtrace
 short-loop
+short-loop.o
+trace.txt
+main.cpp.orig
