@@ -74,6 +74,7 @@ private:
     unsigned long long time;
     std::unordered_map<unsigned long long, unsigned long long> lastUsed;
 };
+
 // Clock page replacement policy
 class ClockPolicy : public Policy {
 public:
@@ -108,6 +109,44 @@ private:
     int hand;
 };
 
+// LFU page replacement policy
+class LFUPolicy : public Policy {
+public:
+    LFUPolicy(int n) : Policy(n), time(0) {}
+
+    bool access(unsigned long long page) override {
+        time++;
+        if (useCount.count(page)) {    // hit
+            useCount[page]++;
+            return false;
+        }
+        if ((int)useCount.size() == maxFrames) {    // memory full
+            unsigned long long victim = 0;
+            unsigned long long fewest = ~0ULL;
+            unsigned long long earliest = ~0ULL;
+            for (auto &entry : useCount) {
+                unsigned long long p = entry.first;
+                unsigned long long uses = entry.second;
+                // smaller count wins, on a tie, the page loaded earliest wins
+                if (uses < fewest || (uses == fewest && loadedAt[p] < earliest)) {
+                    fewest = uses;
+                    earliest = loadedAt[p];
+                    victim = p;
+                }
+            }
+            useCount.erase(victim);
+            loadedAt.erase(victim);
+        }
+        useCount[page] = 1;     // load the new page
+        loadedAt[page] = time;
+        return true;    // page fault
+    }
+private:
+    unsigned long long time;
+    std::unordered_map<unsigned long long, unsigned long long> useCount;
+    std::unordered_map<unsigned long long, unsigned long long> loadedAt;
+};
+
 int main(int argc, char* argv[]) {
     pid_t ch_pid = fork();
     if (ch_pid == 0) {
@@ -134,7 +173,7 @@ int main(int argc, char* argv[]) {
         unsigned long long prevPage = ~0ull; // page of the previous reference
 
         int frames = 10;
-        Policy *policy = new ClockPolicy(frames);
+        Policy *policy = new LFUPolicy(frames);
         while(true) {
             pid_t who = wait(nullptr);
             if (errno)
