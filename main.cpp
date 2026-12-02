@@ -9,6 +9,7 @@
 #include <string>
 #include <queue>
 #include <unordered_set>
+#include <unordered_map>
 
 // base class for page replacement policies
 class Policy {
@@ -42,6 +43,37 @@ class FIFOPolicy : public Policy {
         std::queue<unsigned long long> order; 
         std::unordered_set<unsigned long long> resident; 
 };
+
+// LRU page replacement policy
+class LRUPolicy : public Policy {
+public:
+    LRUPolicy(int n) : Policy(n), time(0) {}
+
+    bool access(unsigned long long page) override {
+        time++;
+        if (lastUsed.count(page)) {    // hit
+            lastUsed[page] = time;
+            return false;
+        }
+        if ((int)lastUsed.size() == maxFrames) {    // memory full
+            unsigned long long victim = 0;
+            unsigned long long oldest = ~0ULL;
+            for (auto &entry : lastUsed) {
+                if (entry.second < oldest) {
+                    oldest = entry.second;
+                    victim = entry.first;
+                }
+            }
+            lastUsed.erase(victim);
+        }
+        lastUsed[page] = time;  // load the new page
+        return true;    // page fault
+    }
+private:
+    unsigned long long time;   // logical clock: one tick per access
+    std::unordered_map<unsigned long long, unsigned long long> lastUsed;
+};
+
 int main(int argc, char* argv[]) {
     pid_t ch_pid = fork();
     if (ch_pid == 0) {
@@ -68,7 +100,7 @@ int main(int argc, char* argv[]) {
         unsigned long long prevPage = ~0ull; // page of the previous reference
 
         int frames = 10;
-        Policy *policy = new FIFOPolicy(frames);
+        Policy *policy = new LRUPolicy(frames);
         while(true) {
             pid_t who = wait(nullptr);
             if (errno)
