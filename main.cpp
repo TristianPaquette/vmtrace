@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
+#include <cstdlib>
 
 // base class for page replacement policies
 class Policy {
@@ -148,13 +149,63 @@ private:
 };
 
 int main(int argc, char* argv[]) {
+
+    std::string policyName = "fifo";    // default policy
+    int frames = 10;                    // default page allocation
+    bool verbose = false;               // -v
+    bool quiet = false;                 // -q
+    int opt;
+    while ((opt = getopt(argc, argv, "+p:n:vq")) != -1) {
+        switch (opt) {
+            case 'p':
+                policyName = optarg;
+                break;
+            case 'n':
+                frames = atoi(optarg);
+                break;
+            case 'v':
+                verbose = true;
+                break;
+            case 'q':
+                quiet = true;
+                break;
+            default:
+                return 1;
+        }
+    }
+
+    if (optind >= argc || frames <=0) {
+        fprintf(stderr, "Usage: %s [-p fifo | lru | clock | lfu ] [-n frames] [-v | -q] program [args...]\n", argv[0]);
+        return 1;
+    }
+
+    // Choose the replacement policy
+    Policy *policy = nullptr;
+    if (policyName == "fifo") {
+        policy = new FIFOPolicy(frames);
+    }
+    else if (policyName == "lru") {
+        policy = new LRUPolicy(frames);
+    }
+    else if (policyName == "clock") {
+        policy = new ClockPolicy(frames);
+    }
+    else if (policyName == "lfu") {
+        policy = new LFUPolicy(frames);
+    }
+    else {
+        fprintf(stderr, "Unknown policy: %s\n", policyName.c_str());
+        return 1;
+    }
+
     pid_t ch_pid = fork();
     if (ch_pid == 0) {
         // Tell parent to trace this process
         ptrace(static_cast<__ptrace_request>(PTRACE_TRACEME), getpid(), nullptr, nullptr);
         raise(SIGSTOP); // stop myself so the parent can start tracing
-        char *args[] = {(char *) "./short-loop", nullptr};
-        execvp(args[0], args);
+        execvp(argv[optind], &argv[optind]);
+        perror("execvp");
+        exit(1);
     } else {
         // holds a copy of the childs registers each time it stops
         user_regs_struct regs;
@@ -172,8 +223,6 @@ int main(int argc, char* argv[]) {
         unsigned long long pgfault = 0;      // page faults so far
         unsigned long long prevPage = ~0ull; // page of the previous reference
 
-        int frames = 10;
-        Policy *policy = new LFUPolicy(frames);
         while(true) {
             pid_t who = wait(nullptr);
             if (errno)
