@@ -209,7 +209,7 @@ int main(int argc, char* argv[]) {
     } else {
         // holds a copy of the childs registers each time it stops
         user_regs_struct regs;
-        // Wait for the child to stop before starting to trace its system calls
+        // Wait #1: catch the childs raise before tracking starts
         wait(nullptr);
         if (errno) {
             perror("Before first wait in parent");
