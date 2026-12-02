@@ -211,22 +211,23 @@ int main(int argc, char* argv[]) {
         user_regs_struct regs;
         // Wait for the child to stop before starting to trace its system calls
         wait(nullptr);
-        perror("After first wait in parent");
-        ptrace((__ptrace_request) PTRACE_SETOPTIONS, ch_pid, nullptr, PTRACE_O_TRACESYSGOOD);
-        perror("After PTRACE_SETOPTIONS");
-        // modification #1: SINGLESTEP instead of SYSCALL, so the child stops after every instruction
-        ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
-        perror("After PTRACE_SINGLESTEP");
+        if (errno) {
+            perror("Before first wait in parent");
+        }
 
         unsigned long long pageSize = sysconf(_SC_PAGESIZE);
         unsigned long long mref = 0;         // memory references traced so far
         unsigned long long pgfault = 0;      // page faults so far
         unsigned long long prevPage = ~0ull; // page of the previous reference
-
+        
+        // Modification #1
+        ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
+        if (errno) {
+            perror("After first PTRACE_SINGLESTEP");
+        }
+        
         while(true) {
             pid_t who = wait(nullptr);
-            if (errno)
-                perror("After parent wait in loop");
             if (who == -1 || errno) break;
             // copy the childs registers into regs
             ptrace((__ptrace_request) PTRACE_GETREGS, ch_pid, nullptr, &regs);
@@ -234,16 +235,32 @@ int main(int argc, char* argv[]) {
             unsigned long long addr = regs.rip;
             unsigned long long page = addr / pageSize;
             mref++;
-            if (policy->access(page)) {
+            bool fault = policy->access(page);
+            if (fault) {
                 pgfault++;
             }
-            // show references that move to a different page
-            if (page != prevPage) {
-                printf("[%llu/%llu] at %llx Page %llx\n", mref, pgfault, addr, page);
-                prevPage = page;
-            }
+            bool newPage = (page != prevPage);
 
-            // resumes the child for exacgtly one more instruction
+            if (quiet) {
+                if (fault) {
+                    printf("Page Fault #%llu at %llx\n", pgfault, page);
+                }
+            }
+            else if (verbose) {
+                if (newPage) {
+                    printf("[%llu/%llu] at %llx Page %llx\n", mref, pgfault, addr, page);
+                }
+                else {
+                    printf("[%llu/%llu] at %llx\n", mref, pgfault, addr);
+                }
+            }
+            else {
+                if (newPage) {
+                    printf("[%llu/%llu] at %llx Page %llx\n", mref, pgfault, addr, page);
+                }
+            }
+            prevPage = page;
+            // resumes the child for exactly one more instruction
             ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
         }
         printf("Page Allocation: %d, RefCount: %llu, Page Faults: %llu (%.4f%%)\n", frames, mref, pgfault, 100.0 * pgfault / mref);
