@@ -10,6 +10,7 @@
 #include <queue>
 #include <unordered_set>
 #include <unordered_map>
+#include <vector>
 
 // base class for page replacement policies
 class Policy {
@@ -70,8 +71,41 @@ public:
         return true;    // page fault
     }
 private:
-    unsigned long long time;   // logical clock: one tick per access
+    unsigned long long time;
     std::unordered_map<unsigned long long, unsigned long long> lastUsed;
+};
+// Clock page replacement policy
+class ClockPolicy : public Policy {
+public:
+    ClockPolicy(int n) : Policy(n), hand(0) {}
+
+    bool access(unsigned long long page) override {
+        if (slotOf.count(page)) {   // hit
+            refBit[slotOf[page]] = true;
+            return false;
+        }
+        if ((int)frames.size() < maxFrames) {   // an empty frame is available
+            slotOf[page] = frames.size();
+            frames.push_back(page);
+            refBit.push_back(true);
+            return true;
+        }
+        while (refBit[hand]) {  // give second chances
+            refBit[hand] = false;
+            hand = (hand + 1) % maxFrames;
+        }
+        slotOf.erase(frames[hand]);    // evict the victim under the hand
+        frames[hand] = page;    // new page takes its slot
+        refBit[hand] = true;
+        slotOf[page] = hand;
+        hand = (hand + 1) % maxFrames;  // move past the new page
+        return true;    // page fault
+    }
+private:
+    std::vector<unsigned long long> frames;
+    std::vector<bool> refBit;
+    std::unordered_map<unsigned long long, int> slotOf;
+    int hand;
 };
 
 int main(int argc, char* argv[]) {
@@ -100,7 +134,7 @@ int main(int argc, char* argv[]) {
         unsigned long long prevPage = ~0ull; // page of the previous reference
 
         int frames = 10;
-        Policy *policy = new LRUPolicy(frames);
+        Policy *policy = new ClockPolicy(frames);
         while(true) {
             pid_t who = wait(nullptr);
             if (errno)
